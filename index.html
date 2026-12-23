@@ -96,8 +96,8 @@ function render(){
   const list=books.filter(b=>(tab==='すべて'||b.status===tab)&&(b.title+b.author).toLowerCase().includes(q));
   $('shelf').replaceChildren(...list.map(b=>{
     const item=el('button','book'),stand=el('div','stand'),cover=el('div','cover',b.title);
-    const src=b.cover||(b.isbn?'https://ndlsearch.ndl.go.jp/thumbnail/'+b.isbn+'.jpg':'');
-    if(src){const img=el('img');img.alt='';img.loading='lazy';img.onerror=()=>img.remove();img.src=src;cover.append(img)}
+    const srcs=[b.cover,b.isbn&&'https://ndlsearch.ndl.go.jp/thumbnail/'+b.isbn+'.jpg',b.gcover].filter(Boolean);
+    if(srcs.length){const img=el('img');img.alt='';img.loading='lazy';img.onerror=()=>srcs.length?img.src=srcs.shift():img.remove();img.src=srcs.shift();cover.append(img)}
     stand.append(cover);item.append(stand,el('small','',b.title));
     item.onclick=()=>open(b);return item;
   }));
@@ -105,6 +105,21 @@ function render(){
   $('count').textContent='読んだ本'+books.filter(b=>b.status==='読んだ').length+'冊 ・全部で '+books.length+'冊';
 }
 
+let filling=false;
+async function fillCovers(){
+  if(filling)return;filling=true;
+  let b;
+  while(b=books.find(x=>x.isbn&&x.gcover===undefined)){
+    try{
+      const res=await fetch('https://www.googleapis.com/books/v1/volumes?q=isbn:'+b.isbn);
+      if(!res.ok)break;
+      const d=await res.json();
+      b.gcover=(d.items?.[0].volumeInfo.imageLinks?.thumbnail||'').replace('http:','https:');
+      save();
+    }catch(e){break}
+  }
+  filling=false;
+}
 async function lookup(isbn){
   const info={isbn,title:'',author:'',cover:''};
   try{
@@ -120,7 +135,7 @@ async function lookup(isbn){
 function add(data){
   const s=data.status||$('bulk').value;
   books.unshift({status:s,date:s==='読んだ'?today():'',rating:'',memo:'',added:today(),...data});
-  save();
+  save();fillCovers();
 }
 
 async function startScan(){
@@ -158,8 +173,8 @@ function open(b){
 }
 $('form').onsubmit=()=>{
   const data={...current,...Object.fromEntries(new FormData($('form')))};
-  if(data.isbn!==current.isbn)data.cover='';
-  if(books.includes(current)){Object.assign(current,data);save()}else add(data);
+  if(data.isbn!==current.isbn){data.cover='';data.gcover=undefined}
+  if(books.includes(current)){Object.assign(current,data);save();fillCovers()}else add(data);
 };
 $('del').onclick=()=>{if(confirm('この本を削除しますか?')){books=books.filter(b=>b!==current);$('edit').close();save()}};
 $('cancel').onclick=()=>$('edit').close();
@@ -200,12 +215,13 @@ $('imp').onchange=async e=>{
     if(!STATUS.includes(b.status))b.status='読んだ';
     books.push(b);n++;
   }
-  save();alert(n+'冊を読み込みました');e.target.value='';
+  save();fillCovers();alert(n+'冊を読み込みました');e.target.value='';
 };
 
 for(const s of [$('bulk'),$('form').elements.status])s.append(...STATUS.map(x=>new Option(x)));
 $('bulk').value='読んだ';
 render();
+fillCovers();
 </script>
 </body>
 </html>
